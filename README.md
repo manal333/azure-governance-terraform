@@ -1,10 +1,47 @@
-# Azure Governance Lab with Terraform
+# Azure Governance with Terraform
 
-A hands-on lab that organizes access, rules and cost for a small company with three departments (IT, Finance, HR) on Microsoft Azure.
+A governance setup for a company with three departments (IT, Finance, HR) on Microsoft Azure: separated resources, role-based access, policy enforcement, deletion protection and cost alerts, all deployed with Terraform.
 
 ## The problem
 
-Without governance, anyone can change or delete any resource, resources have no clear owner, and nobody is alerted when spending grows.
+When all departments share one Azure environment without governance:
+
+- Users can change or delete resources that belong to other departments
+- Ownership of resources is unclear
+- Resources can be created in any region and without tags
+- Important resources can be deleted by mistake
+- Spending can grow without anyone being alerted
+
+## Goal
+
+Give each department access to its own resources only, keep central management for cloud admins, and enforce the same rules across the subscription.
+
+## Solution
+
+| Need | Implementation |
+|---|---|
+| Separate departments | One resource group per department |
+| Least-privilege access | Entra ID groups with RBAC roles at resource group scope |
+| Central management | Cloud admins group with Contributor at subscription scope |
+| Consistent rules | Azure Policy for allowed locations and required tags |
+| Protection from deletion | `CanNotDelete` lock on the Finance resource group |
+| Cost awareness | Monthly budget with email alerts |
+
+## Outcome
+
+- Each department is isolated to its own resource group
+- Resources carry a `Department` tag that identifies their owner
+- Actions that break access rules or policies are denied
+- Finance resources are protected from accidental deletion
+- Budget alerts give early warning of spending
+
+## Why Terraform
+
+**Problem:** building this manually in the portal takes many repeated steps that are slow to reproduce, easy to misconfigure and hard to track.
+
+**Goal:** define the whole environment as code that can be reviewed and reused.
+
+**Result:** the configuration is version-controlled, previewed with `terraform plan`, deployed with `terraform apply` and removed with `terraform destroy`.
 
 ## Architecture
 
@@ -18,7 +55,16 @@ flowchart TD
     HR --> V3[vnet-tf-hr]
 ```
 
-## Access model
+## What gets deployed
+
+- 3 resource groups, each with one tagged virtual network
+- 4 Microsoft Entra ID users and 4 security groups
+- 4 RBAC role assignments
+- 2 Azure Policy assignments
+- 1 resource lock
+- 1 subscription budget
+
+## Access model (RBAC)
 
 | Group | Role | Scope |
 |---|---|---|
@@ -27,16 +73,21 @@ flowchart TD
 | grp-tf-hr | Reader | rg-tf-hr |
 | grp-tf-cloud-admins | Contributor | Subscription |
 
+Roles are assigned to groups, not individual users. Contributor cannot grant access or remove resource locks.
+
 ## Governance controls
 
-- **Azure Policy:** allowed locations, and a required `Department` tag on resources
-- **Resource lock:** `CanNotDelete` on the Finance resource group
-- **Budget:** monthly budget with email alerts at 50%, 80% and 100%
+| Control | Effect |
+|---|---|
+| Allowed locations policy | Denies resources outside the allowed region (default: `Germany West Central `) |
+| Require tag policy | Denies creating or updating resources without a `Department` tag |
+| `CanNotDelete` lock | Prevents deletion of the Finance resource group and its resources |
+| Monthly budget | Emails alerts at 50%, 80% and 100%; it does not stop spending |
 
 ## Prerequisites
 
 - Terraform and Azure CLI
-- An Azure subscription where you can assign roles and policies (for example, Owner)
+- Owner role on the Azure subscription
 - Permission to create users and groups in Microsoft Entra ID
 
 ## Usage
@@ -44,30 +95,25 @@ flowchart TD
 ```bash
 az login
 terraform init
-terraform apply                        # networks are created without tags
-terraform apply -var="add_tags=true"   # adds the Department tag
-terraform destroy                      # clean up
+terraform plan
+terraform apply
 ```
 
-Terraform asks for the subscription ID, an alert email and a temporary user password.
+Terraform prompts for the subscription ID, an alert email and a temporary user password.
 
-State files contain sensitive values and must not be committed.
+To remove everything Terraform created:
 
-## Tests
+```bash
+terraform destroy
+```
 
-| Test | Expected result | Actual result |
-|---|---|---|
-| Finance user creates a resource in rg-tf-finance | Denied | _to be filled_ |
-| IT user lists resource groups | Sees rg-tf-it only | _to be filled_ |
-| Admin creates a resource without the tag | Denied by policy | _to be filled_ |
-| Admin deletes rg-tf-finance | Blocked by lock | _to be filled_ |
+## Verification
 
-## Results
+- A Finance user can view `rg-tf-finance` but cannot create resources in it
+- An IT user can manage resources in `rg-tf-it` only
+- Creating a resource without the `Department` tag is denied
+- Deleting `rg-tf-finance` is blocked by the lock
 
-| Metric | Before tagging | After tagging |
-|---|---|---|
-| Policy compliance | _to be filled_ | _to be filled_ |
+## Security note
 
-## Screenshots
-
-_Add screenshots of the role assignments, denied actions and compliance page._
+Terraform state contains the user password. Do not commit state or `.tfvars` files.
